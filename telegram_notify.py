@@ -1,4 +1,5 @@
 """Private traffic counts and Telegram delivery for PANAMN."""
+import hashlib
 import json
 import logging
 import os
@@ -118,8 +119,14 @@ def main():
                 purchases += local.date() == yesterday
                 number = job.get("order_number")
                 label = f"Захиалга #{number}" if isinstance(number, int) else "Захиалга"
+                checkout_ip = job.get("checkout_ip", "Бүртгэгдээгүй")
                 deliver("paid:" + path.parent.name,
-                        f"✅ PANAMN.SITE · {label}\n5,000₮ төлбөр баталгаажлаа.\n{local:%Y-%m-%d %H:%M}")
+                        f"✅ PANAMN.SITE · {label}\n5,000₮ төлбөр баталгаажлаа.\nТөлбөр эхлүүлсэн IP: {checkout_ip}\n{local:%Y-%m-%d %H:%M}")
+                for stem, label_stem in (("vocals", "Хоолой"), ("instrumental", "Ая")):
+                    for address in job.get("download_ips", {}).get(stem, []):
+                        fingerprint = hashlib.sha256(address.encode()).hexdigest()
+                        deliver(f"download:{path.parent.name}:{stem}:{fingerprint}",
+                                f"⬇️ PANAMN.SITE · {label}\n{label_stem} MP3 татах хүсэлт\nТаталтын IP: {address}\nТөлбөр эхлүүлсэн IP: {checkout_ip}")
             except (OSError, ValueError) as error:
                 logging.warning("Purchase notification unavailable (%s)", type(error).__name__)
         count, = db.execute("SELECT COUNT(*) FROM visitors WHERE day=?", (yesterday.isoformat(),)).fetchone()

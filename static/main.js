@@ -288,8 +288,6 @@ function updateJobButtons() {
 }
 
 let paymentWatch;
-let paymentWindow;
-const paymentChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('panamn-payment') : null;
 const checkoutLink = document.querySelector('#checkout-link');
 let paymentCheckInProgress = false;
 
@@ -336,23 +334,8 @@ function finishPayment(job, id) {
   showJob(job, id);
   rememberPayment(id);
   results.scrollIntoView({block: 'nearest'});
-  if (paymentWindow && !paymentWindow.closed) paymentWindow.close();
-  paymentWindow = null;
-  if (wireReturn === 'return' && linkedJob === id) {
-    paymentChannel?.postMessage({type: 'wire-return', id});
-  }
-}
 
-paymentChannel?.addEventListener('message', async ({data}) => {
-  if (!data || activeJob !== data.id || pendingPayment() !== data.id) return;
-  if (data.type === 'wire-return' && wireReturn !== 'return') {
-    if (await confirmPayment(data.id, true).catch(() => false)) {
-      paymentChannel.postMessage({type: 'download-ready', id: data.id});
-    }
-  } else if (data.type === 'download-ready' && wireReturn === 'return' && linkedJob === data.id) {
-    window.close();
-  }
-});
+}
 
 async function watchPayment(id, now = false) {
   if (paymentWatch === id) return;
@@ -375,7 +358,7 @@ async function watchPayment(id, now = false) {
   }
 }
 
-async function handlePayment(action, openedWindow) {
+async function handlePayment(action) {
   if (!activeJob || paymentBusy) return;
   paymentBusy = true;
   checkout.disabled = verifyPayment.disabled = true;
@@ -383,35 +366,19 @@ async function handlePayment(action, openedWindow) {
   const id = activeJob;
   const opening = action === 'checkout';
   if (opening) checkoutLink.hidden = true;
-  if (openedWindow) paymentWindow = openedWindow;
-  if (opening && openedWindow === undefined && (!paymentWindow || paymentWindow.closed)) {
-    paymentWindow = window.open('about:blank', '_blank');
-    if (paymentWindow) paymentWindow.opener = null;
-  }
   try {
     const result = await request('/api/jobs/' + id + '/' + action, {method: 'POST'});
     if (result.url) {
       rememberPayment(id);
-      checkoutLink.href = result.url;
-      checkoutLink.hidden = false;
-      if (!paymentWindow || paymentWindow.closed) {
-        paymentNotice.textContent = 'QPay цонх нээгдээгүй бол доорх холбоосоор төлбөрөө нээнэ үү.';
-      } else {
-        paymentWindow.location = result.url;
-        paymentNotice.textContent = 'QPay шинэ цонхонд нээгдлээ. Төлбөр баталгаажмагц татах хэсэг рүү буцна.';
-      }
-      verifyPayment.hidden = false;
-      void watchPayment(id);
+      location.assign(result.url);
+      return;
     } else if (result.paid) {
-      if (opening) paymentWindow?.close();
       finishPayment(await request('/api/jobs/' + id), id);
     } else {
-      if (opening) paymentWindow?.close();
       paymentNotice.textContent = result.expired ? 'QR кодын хугацаа дууссан байна. Шинээр төлбөр нээнэ үү.' : 'Төлбөрийг баталгаажуулж байна…';
       void watchPayment(id, true);
     }
   } catch (error) {
-    if (opening) paymentWindow?.close();
     paymentNotice.textContent = error.message;
   } finally {
     paymentBusy = false;
@@ -498,7 +465,7 @@ if (/^[a-f0-9]{32}$/.test(restoredJob || '')) {
       finishPayment(job, restoredJob);
       return;
     }
-    if (wireReturn === 'cancel' || !job.payment_started) {
+    if (!job.payment_started) {
       rememberPayment(null);
       return;
     }
@@ -508,7 +475,7 @@ if (/^[a-f0-9]{32}$/.test(restoredJob || '')) {
   }).catch(error => {
     announce(error.message, true);
   }).finally(() => {
-    history.replaceState(null, '', '/');
+    if (pendingPayment() === restoredJob) history.replaceState(null, '', '/');
     jobBusy = false;
     updateJobButtons();
   });
@@ -646,8 +613,6 @@ async function searchCatalog() {
       if (icon) buy.prepend(icon);
       buy.addEventListener('click', async () => {
         if (jobBusy || paymentBusy) return;
-        const popup = window.open('about:blank', '_blank');
-        if (popup) popup.opener = null;
         jobBusy = true;
         buy.disabled = true;
         catalogStatus.textContent = 'QPay төлбөрийг бэлдэж байна…';
@@ -666,14 +631,12 @@ async function searchCatalog() {
           }
           results.scrollIntoView({block: 'nearest'});
           if (job.paid) {
-            popup?.close();
             finishPayment(job, id);
           } else {
-            await handlePayment('checkout', popup);
+            await handlePayment('checkout');
           }
           catalogStatus.textContent = 'Аянаас 30 секунд сонсоорой.';
         } catch (error) {
-          popup?.close();
           catalogStatus.textContent = error.message;
         } finally {
           jobBusy = false;

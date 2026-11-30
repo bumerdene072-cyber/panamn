@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import logging
 import os
@@ -476,6 +477,25 @@ def status(job_id):
                        amount=wire.PRICE, payment_started=bool(job.get("intent")))
 
 
+def client_ip():
+    try:
+        peer = ipaddress.ip_address(request.remote_addr)
+        if peer.is_loopback:
+            forwarded = request.headers.get("X-Forwarded-For", "").rsplit(",", 1)[-1].strip()
+            if forwarded:
+                return str(ipaddress.ip_address(forwarded))
+        return str(peer)
+    except (ValueError, TypeError):
+        return "Тодорхойгүй"
+
+
+def remember_checkout_ip(job_id, job):
+    if "checkout_ip" not in job:
+        job["checkout_ip"] = client_ip()
+        with lock:
+            write_job(job_id, job)
+
+
 def mark_paid(job_id, job):
     job.update(paid=True, paid_at=time.time(), expires=time.time() + PAID_RETENTION)
     with lock:
@@ -543,6 +563,7 @@ def payment(job_id):
         if intent and state != "canceled" and existing and not expired:
             url = wire.open_checkout(existing, intent)
             if url:
+                remember_checkout_ip(job_id, job)
                 track_stage(DATA_DIR, "checkout", job_id)
                 return jsonify(paid=False, url=url)
         if intent and state in ("requires_action", "requires_payment_method") and (expired or existing):
@@ -577,6 +598,7 @@ def payment(job_id):
             job["checkout_url"] = wire.create_checkout(intent, job_id, f'{job_id}-{job["attempt"]}-checkout')
             with lock:
                 write_job(job_id, job)
+        remember_checkout_ip(job_id, job)
         track_stage(DATA_DIR, "checkout", job_id)
         return jsonify(paid=False, url=job["checkout_url"])
     except wire.WireError as error:
@@ -679,6 +701,16 @@ def result(job_id, variant, stem):
         response = send_file(path, mimetype="audio/mpeg", max_age=0,
                              as_attachment=variant == "full", download_name=f"{stem}.mp3")
         response.cache_control.private = True
+        if variant == "full" and request.method == "GET" and response.status_code in (200, 206):
+            downloads = job.setdefault("download_ips", {})
+            address = client_ip()
+            addresses = downloads.setdefault(stem, [])
+            if address not in addresses and len(addresses) < 10:
+                addresses.append(address)
+                try:
+                    write_job(job_id, job)
+                except OSError:
+                    logging.warning("Could not record download address")
         return response
 
 

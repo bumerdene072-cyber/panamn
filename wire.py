@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 PRICE = 5000
+PAYMENT_SUCCESS_ORIGIN = "https://panamn.site"
 
 
 class WireError(Exception):
@@ -127,7 +128,7 @@ def create_checkout(intent_id, job_id, key):
     origin = os.environ["PUBLIC_ORIGIN"].rstrip("/")
     result = call("checkout/sessions", {
         "payment_intent": intent_id,
-        "success_url": f"{origin}/?wire=return&job={job_id}",
+        "success_url": f"{PAYMENT_SUCCESS_ORIGIN}/?wire=return&job={job_id}",
         "cancel_url": f"{origin}/?wire=cancel&job={job_id}",
     }, key)
     url = checkout_url(result, intent_id)
